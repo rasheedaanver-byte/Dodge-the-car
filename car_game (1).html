@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simple Car Dodger — Starter Game</title>
+  <style>
+    :root{--bg:#0b0f1a;--panel:#0f1724;--accent:#e33b3b;--text:#e6eef8}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,Segoe UI,Arial;background:linear-gradient(180deg,var(--bg),#071020);color:var(--text)}
+    .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px}
+    .card{width:100%;max-width:980px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:12px;padding:14px;box-shadow:0 6px 30px rgba(2,6,23,0.6)}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+    h1{font-size:18px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{background:var(--panel);color:var(--text);border:1px solid rgba(255,255,255,0.04);padding:8px 12px;border-radius:8px;cursor:pointer}
+    button.secondary{background:transparent;border:1px dashed rgba(255,255,255,0.04)}
+    .meta{display:flex;gap:12px;align-items:center}
+    #gameArea{background:#061428;border-radius:8px;display:block;width:100%;height:600px}
+    .foot{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+    .hint{opacity:0.8;font-size:13px}
+    /* mobile controls */
+    .touch-controls{display:none;gap:8px;margin-top:8px}
+    .touch-controls button{flex:1;padding:14px;font-size:18px}
+    @media (max-width:700px){
+      #gameArea{height:520px}
+      .touch-controls{display:flex}
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <header>
+        <h1>Simple Car Dodger</h1>
+        <div class="controls">
+          <div class="meta">Score: <strong id="score">0</strong></div>
+          <button id="startBtn">Start</button>
+          <button id="pauseBtn" class="secondary">Pause</button>
+          <button id="resetBtn" class="secondary">Reset</button>
+        </div>
+      </header>
+
+      <canvas id="gameArea" width="900" height="600" aria-label="Car dodger game"></canvas>
+
+      <div class="touch-controls" aria-hidden="false">
+        <button id="leftTouch">◀</button>
+        <button id="rightTouch">▶</button>
+      </div>
+
+      <div class=\"foot\">
+        <div class=\"creator\">Created by Mahmoud Anver</div>
+        <div class="hint">Use ← → or A D keys to move. Avoid obstacles. Mobile: use on-screen buttons.</div>
+        <div>Top speed: <span id="level">1</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- Simple Car Dodger
+    // Single-file starter game. Save this as an .html file and open in browser.
+
+    const canvas = document.getElementById('gameArea');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const levelEl = document.getElementById('level');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const leftTouch = document.getElementById('leftTouch');
+    const rightTouch = document.getElementById('rightTouch');
+
+    let W = canvas.width, H = canvas.height;
+
+    // Game state
+    const state = {
+      running: false,
+      paused: false,
+      score: 0,
+      level: 1,
+      speedMultiplier: 1,
+      spawned: 0
+    };
+
+    // Player car
+    const player = {
+      w: 60,
+      h: 100,
+      x: W/2 - 30,
+      y: H - 130,
+      speed: 6
+    };
+
+    // Obstacles array
+    let obstacles = [];
+
+    // Resize canvas responsively (keeps internal resolution fixed; scales visually)
+    function fitCanvas(){
+      const maxW = Math.min(window.innerWidth - 40, 980);
+      const ratio = canvas.height / canvas.width;
+      canvas.style.width = maxW + 'px';
+      canvas.style.height = Math.round(maxW * ratio) + 'px';
+    }
+    window.addEventListener('resize', fitCanvas);
+    fitCanvas();
+
+    // Input
+    const keys = {left:false,right:false};
+    window.addEventListener('keydown', e=>{
+      if(e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+      if(e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+    });
+    window.addEventListener('keyup', e=>{
+      if(e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+      if(e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+    });
+
+    // Touch buttons
+    leftTouch.addEventListener('touchstart', e=>{e.preventDefault(); keys.left=true});
+    leftTouch.addEventListener('touchend', e=>{e.preventDefault(); keys.left=false});
+    rightTouch.addEventListener('touchstart', e=>{e.preventDefault(); keys.right=true});
+    rightTouch.addEventListener('touchend', e=>{e.preventDefault(); keys.right=false});
+
+    // Helpers
+    function rand(min,max){return Math.random()*(max-min)+min}
+
+    // Create obstacle
+    function spawnObstacle(){
+      const laneWidth = W * 0.6; // playable area
+      const leftEdge = (W - laneWidth)/2;
+      const w = Math.round(rand(40, 120));
+      const x = Math.round(rand(leftEdge, leftEdge + laneWidth - w));
+      const speed = rand(2.2, 4.4) * state.speedMultiplier;
+      obstacles.push({x, y: -120, w, h: 40, speed});
+      state.spawned++;
+    }
+
+    function resetGame(){
+      state.running = false; state.paused = false; state.score = 0; state.level = 1; state.speedMultiplier = 1; state.spawned=0;
+      obstacles = [];
+      player.x = W/2 - player.w/2;
+      updateUI();
+      drawStartScreen();
+    }
+
+    function updateUI(){
+      scoreEl.textContent = Math.floor(state.score);
+      levelEl.textContent = state.level;
+      pauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
+    }
+
+    // Collision detection (AABB)
+    function collide(a,b){
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    // Game loop
+    let last = 0; // timestamp
+    let spawnTimer = 0;
+    function frame(ts){
+      if(!last) last=ts; const dt = (ts-last)/16.666; last = ts; // dt around 1 per frame at 60fps
+      if(state.running && !state.paused){
+        // player move
+        if(keys.left) player.x -= player.speed * dt;
+        if(keys.right) player.x += player.speed * dt;
+        // clamp to lane
+        const laneWidth = W * 0.6; const leftEdge = (W - laneWidth)/2; const rightEdge = leftEdge + laneWidth - player.w;
+        if(player.x < leftEdge) player.x = leftEdge;
+        if(player.x > rightEdge) player.x = rightEdge;
+
+        // spawn obstacles faster as score increases
+        spawnTimer += 1 * dt * state.speedMultiplier;
+        if(spawnTimer > Math.max(20 - state.level*1.5, 8)){
+          spawnObstacle(); spawnTimer = 0;
+        }
+
+        // update obstacles
+        for(let i=obstacles.length-1;i>=0;i--){
+          const o = obstacles[i]; o.y += o.speed * dt * (1 + state.level*0.06);
+          // remove if off-screen
+          if(o.y > H + 80) obstacles.splice(i,1);
+          // collision
+          const carBox = {x:player.x, y:player.y, w:player.w, h:player.h};
+          if(collide(carBox, o)){
+            // game over
+            state.running = false;
+            drawGameOver();
+            return;
+          }
+        }
+
+        // scoring
+        state.score += 0.1 * dt * state.speedMultiplier;
+        // level up
+        if(state.score > state.level * 50){ state.level++; state.speedMultiplier += 0.15; }
+
+        updateUI();
+      }
+
+      // draw
+      draw();
+      requestAnimationFrame(frame);
+    }
+
+    function drawRoad(){
+      // background
+      ctx.fillStyle = '#071427';
+      ctx.fillRect(0,0,W,H);
+      // road
+      const laneWidth = W * 0.6; const leftEdge = (W - laneWidth)/2;
+      ctx.fillStyle = '#0c1723';
+      ctx.fillRect(leftEdge, 0, laneWidth, H);
+      // side stripes
+      ctx.fillStyle = '#0a1220';
+      ctx.fillRect(0,0,leftEdge,H);
+      ctx.fillRect(leftEdge+laneWidth,0,W-(leftEdge+laneWidth),H);
+      // dashed center line
+      ctx.strokeStyle = '#aeb8c3'; ctx.lineWidth = 6; ctx.setLineDash([20,20]);
+      ctx.beginPath(); ctx.moveTo(W/2, -50); ctx.lineTo(W/2, H+50); ctx.stroke(); ctx.setLineDash([]);
+    }
+
+    function drawPlayer(){
+      // simple car body
+      ctx.fillStyle = '#ff5b5b';
+      roundRect(ctx, player.x, player.y, player.w, player.h, 10, true, false);
+      // windows
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      roundRect(ctx, player.x+10, player.y+12, player.w-20, 30, 6, true, false);
+      // wheels
+      ctx.fillStyle = '#111';
+      ctx.fillRect(player.x+8, player.y+player.h-14, 14, 8);
+      ctx.fillRect(player.x+player.w-22, player.y+player.h-14, 14, 8);
+    }
+
+    function roundRect(ctx, x, y, w, h, r, fill, stroke){
+      if (typeof stroke === 'undefined') stroke = true; if (typeof r === 'undefined') r = 5;
+      ctx.beginPath(); ctx.moveTo(x+r, y); ctx.arcTo(x+w, y, x+w, y+h, r); ctx.arcTo(x+w, y+h, x, y+h, r); ctx.arcTo(x, y+h, x, y, r); ctx.arcTo(x, y, x+w, y, r); ctx.closePath();
+      if(fill) ctx.fill(); if(stroke) ctx.stroke();
+    }
+
+    function drawObstacles(){
+      for(const o of obstacles){
+        ctx.fillStyle = '#333'; roundRect(ctx, o.x, o.y, o.w, o.h, 6, true, false);
+        // hazard stripes
+        ctx.fillStyle = '#efbb3b'; ctx.fillRect(o.x+6, o.y+6, Math.max(6, o.w-12), 8);
+      }
+    }
+
+    function drawHUD(){
+      // top-left info
+      ctx.fillStyle = '#e6eef8'; ctx.font = '18px Inter, Arial'; ctx.fillText('Score: '+Math.floor(state.score), 18, 28);
+      ctx.fillText('Level: '+state.level, 18, 54);
+    }
+
+    function draw(){
+      // clear
+      ctx.clearRect(0,0,W,H);
+      drawRoad(); drawObstacles(); drawPlayer(); drawHUD();
+    }
+
+    function drawStartScreen(){
+      ctx.fillStyle = 'rgba(2,6,12,0.6)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle = '#fff'; ctx.font = '28px Inter, Arial'; ctx.textAlign='center';
+      ctx.fillText('Press Start to play', W/2, H/2 - 10);
+      ctx.font = '14px Inter, Arial'; ctx.fillText('Use arrow keys or on-screen buttons to move.', W/2, H/2 + 20);
+      ctx.textAlign='left';
+    }
+
+    function drawGameOver(){
+      // overlay
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle = '#fff'; ctx.font = '28px Inter, Arial'; ctx.textAlign='center';
+      ctx.fillText('Game Over', W/2, H/2 - 10);
+      ctx.fillText('Score: '+Math.floor(state.score), W/2, H/2 + 22);
+      ctx.font = '14px Inter, Arial'; ctx.fillText('Press Start to try again', W/2, H/2 + 46);
+      ctx.textAlign='left';
+    }
+
+    // Buttons
+    startBtn.addEventListener('click', ()=>{
+      if(!state.running){
+        state.running = true; state.paused=false; state.score=0; state.level=1; state.speedMultiplier=1; obstacles=[]; player.x = W/2 - player.w/2; last = 0; spawnTimer = 0; requestAnimationFrame(frame);
+      } else {
+        // restart mid-game
+        state.running = true; state.paused = false; state.score = 0; state.level = 1; state.speedMultiplier = 1; obstacles=[];
+      }
+      updateUI();
+    });
+    pauseBtn.addEventListener('click', ()=>{
+      if(!state.running) return;
+      state.paused = !state.paused; updateUI();
+    });
+    resetBtn.addEventListener('click', ()=>{ resetGame(); });
+
+    // Initialize positions & draw start screen
+    player.x = W/2 - player.w/2;
+    draw(); drawStartScreen();
+
+    // Start the loop anyway to keep drawing even when not running (for animations / UI updates)
+    requestAnimationFrame(frame);
+
+    // OPTIONAL: allow clicking canvas to move
+    canvas.addEventListener('click', (e)=>{
+      const rect = canvas.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) * (canvas.width/rect.width);
+      if(cx < player.x + player.w/2) keys.left = true, setTimeout(()=>keys.left=false,120);
+      else keys.right = true, setTimeout(()=>keys.right=false,120);
+    });
+
+    // Helpful: allow adjusting canvas internal size if you want higher resolution
+    // (Left as constants for simplicity)
+
+  </script>
+</body>
+</html>
